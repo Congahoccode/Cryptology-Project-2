@@ -2,3 +2,4 @@ project_02_source/build/
 server_data/
 server_secret.json
 *.zip
+certs/

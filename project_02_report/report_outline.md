@@ -3,14 +3,20 @@
 > Lưu ý đề bài: KHÔNG chèn mã nguồn vào báo cáo; phải có sơ đồ thiết kế + sơ đồ luồng;
 > phải ghi tên + phiên bản của mọi thư viện/công cụ.
 
-## 0. Thông tin nhóm
-- TODO: MSSV – Họ tên – phân công công việc
+## 0. Thông tin nhóm — Nhóm 11
+| MSSV | Họ tên | Phân công |
+|---|---|---|
+| 24120371 | Đỗ Hoàng Long | Xác thực người dùng: đăng ký/đăng nhập, Argon2id + salt/pepper, JWT, khóa tài khoản sau 5 lần sai; test xác thực; viết mục báo cáo tương ứng |
+| 24120400 | Phan Lê Thành Nhân | Kiến trúc tổng thể, module mật mã chung (AES-256-GCM, KDF), mã hóa/giải mã ghi chú phía client; test mã hóa/giải mã; tổng hợp báo cáo |
+| 24120444 | Nguyễn Việt Thắng | Chia sẻ qua URL tạm thời (tạo/xác thực URL, hết hạn, lượt xem, thu hồi, dọn dẹp), lưu trữ phía server; test giới hạn truy cập; viết mục báo cáo tương ứng |
+| 24120451 | Hồ Sĩ Thi | Mã hóa đầu-cuối (X25519 + HKDF, khóa phiên), HTTPS/TLS + sinh chứng chỉ, giao diện CLI quản lý ghi chú; test E2E; viết mục báo cáo tương ứng |
+
 
 ## 1. Tổng quan ứng dụng
 - Mục tiêu: nền tảng chia sẻ ghi chú (tập tin bất kỳ) với mã hóa phía client, xác thực, chia sẻ có thời hạn và chia sẻ đầu-cuối.
 - Cách chạy từ mã nguồn: xem README (make, make test, các lệnh sn_client).
 - Chức năng đã triển khai: register/login/logout, upload/list/download/delete, share-link (ttl, max-views), share-user (E2E), shares, unshare, open, receive.
-- Tính năng nâng cao: link dùng một lần (max-views), khóa trong URL fragment, chống timing khi đăng nhập user không tồn tại, AAD ràng buộc ciphertext với id, tự dọn share hết hạn.
+- Tính năng nâng cao: HTTPS bắt buộc (TLS ≥ 1.2, xác minh chứng chỉ + hostname), khóa tài khoản 15 phút sau 5 lần đăng nhập sai, link dùng một lần (max-views), khóa trong URL fragment, chống timing khi đăng nhập user không tồn tại, AAD ràng buộc ciphertext với id, tự dọn share hết hạn.
 
 ## 2. Thiết kế và kiến trúc
 ### 2.1 Kiến trúc tổng thể
@@ -32,6 +38,8 @@
 - Dẫn xuất khóa từ mật khẩu (Argon2id t=3, m=64MiB, p=1 → HKDF-SHA256 → auth_key / enc_key). Lý do tách 2 khóa: server không bao giờ có được enc_key.
 - Lưu mật khẩu: Argon2id (t=2, m=19MiB, p=1 — theo OWASP), salt 16B ngẫu nhiên, pepper 32B (tham số *secret* của Argon2, lưu ngoài DB).
 - JWT HS256: claims sub/iat/exp/jti, TTL 1h; từ chối alg khác (chống `alg=none`).
+- Chống brute-force: đếm lần sai liên tiếp (tăng trước khi băm để các yêu cầu song song không vượt giới hạn), đủ 5 → khóa 15 phút; khóa tạm thời thay vì vĩnh viễn để tránh kẻ xấu cố ý khóa tài khoản người khác (DoS). Hạn chế: chỉ áp dụng cho username tồn tại → có thể dò username (ghi vào cải tiến).
+- Kênh truyền: HTTPS (cpp-httplib SSLServer trên OpenSSL), TLS ≥ 1.2, chứng chỉ ECDSA P-256 ký bởi CA nội bộ (scripts/gen_certs.sh); client từ chối URL http:// và chứng chỉ không tin cậy.
 - Chọn mode AES: so sánh ECB/CBC/CTR/GCM → chọn GCM (AEAD: bí mật + toàn vẹn). Nonce 96-bit ngẫu nhiên; mỗi ghi chú một khóa nên không lo trùng nonce. Định dạng: version|nonce|ciphertext|tag; AAD = version + ngữ cảnh (note id).
 - Hệ phân cấp khóa: enc_key → (bọc) note_key → (mã hóa) nội dung.
 - Chia sẻ link: khóa riêng cho mỗi link, khóa trong `#fragment`.
@@ -60,12 +68,11 @@
 ## 5. Kiểm thử
 - Công cụ: test runner tự viết (C++) + bash/curl.
 - Unit test (`project_02_test/test_crypto.cpp`): base64, KAT SHA-256/HMAC (RFC 4231), AES-GCM round-trip/tamper/sai khóa/sai AAD, Argon2 salt/pepper, X25519, luồng E2E (bên thứ ba không giải mã được), JWT (hết hạn, giả mạo, alg=none), kiểm tra đầu vào.
-- Integration test (`project_02_test/integration_test.sh`): đăng ký/đăng nhập (kể cả lỗi), server không chứa plaintext/mật khẩu, sửa ciphertext bị phát hiện, link hết hạn, link một lần, thu hồi, E2E giữa 2 user, user thứ 3 không truy cập được, xóa ghi chú.
-- TODO: chèn kết quả chạy (`make test`) — hiện tại: 190/190 unit checks, 46/46 integration checks.
+- Integration test (`project_02_test/integration_test.sh`): HTTPS (từ chối http://, từ chối CA lạ), khóa tài khoản sau 5 lần sai, đăng ký/đăng nhập (kể cả lỗi), server không chứa plaintext/mật khẩu, sửa ciphertext bị phát hiện, link hết hạn, link một lần, thu hồi, E2E giữa 2 user, user thứ 3 không truy cập được, xóa ghi chú.
+- TODO: chèn kết quả chạy (`make test`) — hiện tại: 190/190 unit checks, 52/52 integration checks.
 
 ## 6. Cải tiến tương lai
-- HTTPS/TLS cho server (cpp-httplib + OpenSSL) — hiện JWT đi qua HTTP thuần trong LAN.
 - Xác minh khóa công khai người nhận (TOFU / so khớp fingerprint) chống server thay khóa (MITM).
-- Rate limiting / khóa tài khoản khi đăng nhập sai nhiều lần; thu hồi JWT (blacklist jti), refresh token.
+- Giới hạn theo IP, chống dò username qua cơ chế khóa; thu hồi JWT (blacklist jti), refresh token.
 - Mã hóa streaming cho file lớn; SQLite thay cho JSON; đổi mật khẩu (bọc lại khóa).
 - Chia sẻ có yêu cầu mật khẩu cho link.

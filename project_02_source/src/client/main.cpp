@@ -26,7 +26,7 @@ using namespace sn::client;
 
 namespace {
 
-const char* kDefaultServer = "http://127.0.0.1:8080";
+const char* kDefaultServer = "https://localhost:8443";
 
 struct UsageError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -373,7 +373,7 @@ void cmd_receive(const Args& a) {
 
 void usage() {
     std::cerr <<
-        R"(usage: sn_client [--server URL] <command> [args]
+        R"(usage: sn_client [--server https://HOST:PORT] [--ca CA.crt] <command> [args]
 
   register <username>                       create account (+ X25519 identity key)
   login <username>                          start a session
@@ -393,6 +393,8 @@ void usage() {
   receive <token> [out]                     open a share sent to me
 
 Password is read from the terminal, or from $SN_PASSWORD (testing only).
+Server certificate is verified against --ca, $SN_CA_CERT, ~/.securenotes/ca.crt
+or the system trust store (in that order).
 )";
 }
 
@@ -408,6 +410,7 @@ int main(int argc, char** argv) {
             if (i + 1 >= argc) { usage(); return 2; }
             std::string v = argv[++i];
             if (t == "--server") server = v;
+            else if (t == "--ca") setenv("SN_CA_CERT", v.c_str(), 1);
             else args.opt[t.substr(2)] = v;
         } else if (cmd.empty()) {
             cmd = t;

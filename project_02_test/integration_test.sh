@@ -7,7 +7,8 @@ SERVER="$BIN/sn_server"
 CLIENT="$BIN/sn_client"
 WORK="$(mktemp -d)"
 PORT=$((20000 + RANDOM % 20000))
-URL="http://127.0.0.1:$PORT"
+URL="https://localhost:$PORT"
+SRC_DIR="$(cd "$(dirname "$0")/../project_02_source" && pwd)"
 PASS=0
 FAIL=0
 
@@ -25,14 +26,24 @@ expect_fail() { local d="$1"; shift; if "$@" >"$WORK/out" 2>"$WORK/err"; then ba
 # Run client as a given user: each user has its own session dir.
 as() { local u="$1" pw="$2"; shift 2; SN_HOME="$WORK/home_$u" SN_PASSWORD="$pw" "$CLIENT" --server "$URL" "$@"; }
 
-# ------------------------------------------------------------------ start server
-"$SERVER" --port "$PORT" --data "$WORK/server_data" --secret "$WORK/secret.json" 2>"$WORK/server.log" &
+# ------------------------------------------------------------------ start server (TLS)
+bash "$SRC_DIR/scripts/gen_certs.sh" "$WORK/certs" >/dev/null
+export SN_CA_CERT="$WORK/certs/ca.crt"
+"$SERVER" --port "$PORT" --data "$WORK/server_data" --secret "$WORK/secret.json" \
+    --cert "$WORK/certs/server.crt" --key "$WORK/certs/server.key" 2>"$WORK/server.log" &
 SRV_PID=$!
-for _ in $(seq 50); do curl -s "$URL/api/notes" >/dev/null 2>&1 && break; sleep 0.1; done
+for _ in $(seq 50); do curl -s --cacert "$SN_CA_CERT" "$URL/api/notes" >/dev/null 2>&1 && break; sleep 0.1; done
 
 cd "$WORK"
 echo "Top secret: the cake is in the fridge. $(date +%s%N)" >note.txt
 head -c 200000 /dev/urandom >blob.bin
+
+echo "== Transport (HTTPS) =="
+expect_fail "client refuses plain http:// URL"        env SN_HOME="$WORK/home_t" SN_PASSWORD=x "$CLIENT" --server "http://localhost:$PORT" login alice
+# a CA that did not sign the server certificate must be rejected
+bash "$SRC_DIR/scripts/gen_certs.sh" "$WORK/othercerts" >/dev/null
+expect_fail "client rejects untrusted certificate"    env SN_HOME="$WORK/home_t" SN_CA_CERT="$WORK/othercerts/ca.crt" SN_PASSWORD=x "$CLIENT" --server "$URL" login alice
+expect_fail "server does not speak plain HTTP"        curl -sf "http://localhost:$PORT/api/notes"
 
 echo "== Authentication =="
 expect_ok   "register alice"                         as alice 'alice-pass-123' register alice
@@ -48,8 +59,15 @@ expect_ok   "login bob"                              as bob   'bob-pass-456'   l
 if [[ "$(stat -c %a "$WORK/home_alice/session.json")" == "600" ]]; then ok "session file is mode 0600"; else bad "session file permissions"; fi
 
 TOKEN=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["token"])' "$WORK/home_alice/session.json")
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN%?}x" "$URL/api/notes")
+code=$(curl -s --cacert "$SN_CA_CERT" -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN%?}x" "$URL/api/notes")
 [[ "$code" == "401" ]] && ok "tampered JWT rejected (401)" || bad "tampered JWT got $code"
+
+echo "== Login lockout (5 failed attempts) =="
+expect_ok   "register dave"                          as dave 'dave-pass-1234' register dave
+for i in 1 2 3 4 5; do as dave "wrong-pass-$i" login dave >/dev/null 2>&1; done
+as dave 'dave-pass-1234' login dave >"$WORK/out" 2>"$WORK/err"
+if grep -q "HTTP 429" "$WORK/err"; then ok "6th attempt (correct password) refused: account locked"; else bad "lockout not enforced: $(cat "$WORK/err")"; fi
+expect_ok   "lockout does not affect other users"    as alice 'alice-pass-123' login alice
 
 echo "== Encryption / decryption =="
 as alice 'alice-pass-123' upload note.txt >"$WORK/up1" 2>&1 && ok "upload text note" || bad "upload text note"
@@ -97,7 +115,7 @@ expect_ok   "bob receives and decrypts"              as bob 'bob-pass-456' recei
 cmp -s note.txt bob.txt && ok "bob's copy == original" || bad "bob's copy differs"
 expect_ok   "carol registers + logs in"              bash -c "SN_HOME='$WORK/home_carol' SN_PASSWORD='carol-pass-789' '$CLIENT' --server '$URL' register carol && SN_HOME='$WORK/home_carol' SN_PASSWORD='carol-pass-789' '$CLIENT' --server '$URL' login carol"
 expect_fail "carol cannot receive bob's share"       as carol 'carol-pass-789' receive "$ST" carol.txt
-expect_fail "anonymous cannot fetch user share"      curl -sf "$URL/api/s/$ST"
+expect_fail "anonymous cannot fetch user share"      curl -sf --cacert "$SN_CA_CERT" "$URL/api/s/$ST"
 expect_fail "share to unknown user rejected"         as alice 'alice-pass-123' share-user "$NOTE" nobody
 ST2=$(as alice 'alice-pass-123' share-user "$NOTE" bob --ttl 1 2>/dev/null)
 sleep 2

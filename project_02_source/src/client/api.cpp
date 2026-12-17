@@ -34,8 +34,21 @@ Api::Api(std::string base_url, std::string bearer) : base_(std::move(base_url)),
     while (!base_.empty() && base_.back() == '/') base_.pop_back();
 }
 
+// CA used to verify the server certificate:
+//   $SN_CA_CERT  >  <session dir>/ca.crt  >  system trust store.
+static std::string ca_cert_path() {
+    if (const char* e = std::getenv("SN_CA_CERT"); e && *e) return e;
+    fs::path p = session_dir() / "ca.crt";
+    return fs::exists(p) ? p.string() : std::string();
+}
+
 static httplib::Client make_client(const std::string& base, const std::string& bearer) {
+    if (base.rfind("https://", 0) != 0)
+        throw ApiError(0, "refusing non-HTTPS server URL: " + base);
     httplib::Client cli(base);
+    cli.enable_server_certificate_verification(true);
+    cli.enable_server_hostname_verification(true);
+    if (std::string ca = ca_cert_path(); !ca.empty()) cli.set_ca_cert_path(ca.c_str());
     cli.set_connection_timeout(5);
     cli.set_read_timeout(30);
     if (!bearer.empty()) cli.set_bearer_token_auth(bearer);

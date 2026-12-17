@@ -22,6 +22,8 @@ struct User {
     std::string identity_pub;      // b64 X25519 public key
     std::string identity_wrapped;  // b64 AES-GCM(enc_key, X25519 private key)
     int64_t created_at = 0;
+    int64_t failed_attempts = 0;  // consecutive failed logins
+    int64_t locked_until = 0;     // unix time; 0 = not locked
 };
 
 struct Note {
@@ -47,9 +49,10 @@ struct Share {
     int64_t views = 0;
 };
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(User, username, salt, hash, t, m, p, identity_pub, identity_wrapped, created_at)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Note, id, owner, filename, wrapped_key, size, created_at)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Share, token, note_id, owner, type, recipient, eph_pub, filename,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(User, username, salt, hash, t, m, p, identity_pub, identity_wrapped,
+                                                created_at, failed_attempts, locked_until)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Note, id, owner, filename, wrapped_key, size, created_at)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Share, token, note_id, owner, type, recipient, eph_pub, filename,
                                    created_at, expires_at, max_views, views)
 
 class Store {

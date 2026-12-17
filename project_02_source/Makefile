@@ -2,7 +2,7 @@
 #                            make test       (unit tests + integration test)
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra
-CPPFLAGS += -Isrc -isystem third_party
+CPPFLAGS += -Isrc -isystem third_party -DCPPHTTPLIB_OPENSSL_SUPPORT
 LDLIBS   += -lssl -lcrypto -lpthread
 
 BUILD := build
@@ -19,7 +19,7 @@ SERVER_OBJ := $(call obj,$(SERVER_SRC))
 CLIENT_OBJ := $(call obj,$(CLIENT_SRC))
 ALL_OBJ    := $(COMMON_OBJ) $(SERVER_OBJ) $(CLIENT_OBJ)
 
-.PHONY: all test unit integration clean
+.PHONY: all test unit integration clean certs
 all: $(BUILD)/sn_server $(BUILD)/sn_client
 
 $(BUILD)/sn_server: $(SERVER_OBJ) $(COMMON_OBJ)
@@ -47,3 +47,6 @@ clean:
 	rm -rf $(BUILD)
 
 -include $(ALL_OBJ:.o=.d)
+
+certs:
+	bash scripts/gen_certs.sh ./certs

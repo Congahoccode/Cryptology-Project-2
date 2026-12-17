@@ -27,6 +27,8 @@ namespace {
 constexpr int64_t kTokenTtl = 60 * 60;             // JWT lifetime: 1 hour
 constexpr int64_t kMaxShareTtl = 30 * 24 * 3600;   // 30 days
 constexpr size_t kMaxPayload = 32 * 1024 * 1024;   // 32 MiB request body
+constexpr int64_t kMaxFailedLogins = 5;            // consecutive failures before lockout
+constexpr int64_t kLockoutSeconds = 15 * 60;       // lockout duration
 
 struct ServerSecrets {
     Bytes pepper;   // mixed into Argon2id as "secret"; kept outside the DB
@@ -154,10 +156,24 @@ private:
         Bytes auth_key = b64_field(body, "auth_key", 32);
 
         std::optional<User> user;
+        int64_t now = now_unix();
         {
             std::lock_guard lk(store_.mu);
             auto it = store_.users.find(username);
-            if (it != store_.users.end()) user = it->second;
+            if (it != store_.users.end()) {
+                User& u = it->second;
+                if (u.failed_attempts >= kMaxFailedLogins) {
+                    if (u.locked_until > now)
+                        return error(res, 429, "account locked after " + std::to_string(kMaxFailedLogins) +
+                                                   " failed attempts, retry in " +
+                                                   std::to_string(u.locked_until - now) + "s");
+                    u.failed_attempts = 0;  // lock period is over
+                }
+                // Count the attempt *before* the slow hash, so parallel guesses
+                // cannot exceed the limit.
+                ++u.failed_attempts;
+                user = u;
+            }
         }
         bool ok = false;
         if (user) {
@@ -168,10 +184,25 @@ private:
             hash_auth_key(auth_key, dummy_salt_);  // equalize timing
         }
         crypto::secure_zero(auth_key);
-        // TODO(nhóm): rate limiting / lockout after N failed attempts.
+
+        now = now_unix();
+        if (user) {
+            std::lock_guard lk(store_.mu);
+            auto it = store_.users.find(username);
+            if (it != store_.users.end()) {
+                User& u = it->second;
+                if (ok) {
+                    u.failed_attempts = 0;
+                    u.locked_until = 0;
+                } else if (u.failed_attempts >= kMaxFailedLogins) {
+                    u.locked_until = now + kLockoutSeconds;
+                    std::cerr << "[server] account '" << username << "' locked for " << kLockoutSeconds << "s\n";
+                }
+                store_.save();
+            }
+        }
         if (!ok) return error(res, 401, "invalid username or password");
 
-        const int64_t now = now_unix();
         json claims{{"sub", username},
                     {"iat", now},
                     {"exp", now + kTokenTtl},
@@ -356,17 +387,21 @@ private:
 };
 
 void usage() {
-    std::cerr << "usage: sn_server [--host 127.0.0.1] [--port 8080] [--data ./server_data]\n"
-                 "                 [--secret ./server_secret.json]\n";
+    std::cerr << "usage: sn_server [--host 127.0.0.1] [--port 8443] [--data ./server_data]\n"
+                 "                 [--secret ./server_secret.json]\n"
+                 "                 [--cert ./certs/server.crt] [--key ./certs/server.key]\n"
+                 "(generate a dev CA + server certificate with scripts/gen_certs.sh)\n";
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     std::string host = "127.0.0.1";
-    int port = 8080;
+    int port = 8443;
     fs::path data_dir = "./server_data";
     fs::path secret_path = "./server_secret.json";
+    std::string cert_path = "./certs/server.crt";
+    std::string key_path = "./certs/server.key";
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -377,6 +412,8 @@ int main(int argc, char** argv) {
         else if (a == "--port") port = std::stoi(next());
         else if (a == "--data") data_dir = next();
         else if (a == "--secret") secret_path = next();
+        else if (a == "--cert") cert_path = next();
+        else if (a == "--key") key_path = next();
         else { usage(); return a == "-h" || a == "--help" ? 0 : 2; }
     }
 
@@ -385,7 +422,18 @@ int main(int argc, char** argv) {
         store.load();
         App app(store, load_or_create_secrets(secret_path));
 
-        httplib::Server svr;
+        if (!fs::exists(cert_path) || !fs::exists(key_path)) {
+            std::cerr << "[server] missing TLS certificate/key (" << cert_path << ", " << key_path
+                      << "); run scripts/gen_certs.sh first\n";
+            return 1;
+        }
+        httplib::SSLServer svr(cert_path.c_str(), key_path.c_str());
+        if (!svr.is_valid()) {
+            std::cerr << "[server] cannot load TLS certificate/key\n";
+            return 1;
+        }
+        // Only TLS 1.2+ (TLS 1.0/1.1 are deprecated, RFC 8996).
+        SSL_CTX_set_min_proto_version(svr.ssl_context(), TLS1_2_VERSION);
         svr.set_payload_max_length(kMaxPayload);
         svr.set_exception_handler([](const auto&, auto& res, std::exception_ptr ep) {
             try {
@@ -415,8 +463,7 @@ int main(int argc, char** argv) {
             }
         }).detach();
 
-        // TODO(nhóm): bật HTTPS (CPPHTTPLIB_OPENSSL_SUPPORT + httplib::SSLServer) để bảo vệ JWT trên đường truyền.
-        std::cerr << "[server] listening on http://" << host << ":" << port << "\n";
+        std::cerr << "[server] listening on https://" << host << ":" << port << "\n";
         if (!svr.listen(host, port)) {
             std::cerr << "[server] failed to bind " << host << ":" << port << "\n";
             return 1;
