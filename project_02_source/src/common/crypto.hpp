@@ -63,6 +63,8 @@ struct X25519KeyPair {
     Bytes pub;   // 32 bytes
 };
 X25519KeyPair x25519_generate();
+// Recompute the public key belonging to a raw private key.
+Bytes x25519_public(const Bytes& priv);
 Bytes x25519_shared_secret(const Bytes& priv, const Bytes& peer_pub);
 
 }  // namespace sn::crypto

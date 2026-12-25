@@ -69,10 +69,10 @@
 - Công cụ: test runner tự viết (C++) + bash/curl.
 - Unit test (`project_02_test/test_crypto.cpp`): base64, KAT SHA-256/HMAC (RFC 4231), AES-GCM round-trip/tamper/sai khóa/sai AAD, Argon2 salt/pepper, X25519, luồng E2E (bên thứ ba không giải mã được), JWT (hết hạn, giả mạo, alg=none), kiểm tra đầu vào.
 - Integration test (`project_02_test/integration_test.sh`): HTTPS (từ chối http://, từ chối CA lạ), khóa tài khoản sau 5 lần sai, đăng ký/đăng nhập (kể cả lỗi), server không chứa plaintext/mật khẩu, sửa ciphertext bị phát hiện, link hết hạn, link một lần, thu hồi, E2E giữa 2 user, user thứ 3 không truy cập được, xóa ghi chú.
-- TODO: chèn kết quả chạy (`make test`) — hiện tại: 190/190 unit checks, 52/52 integration checks.
+- TODO: chèn kết quả chạy (`make test`) — hiện tại: 195/195 unit checks, 52/52 integration checks, 29/29 E2E checks (`e2e_test.sh`).
 
 ## 6. Cải tiến tương lai
-- Xác minh khóa công khai người nhận (TOFU / so khớp fingerprint) chống server thay khóa (MITM).
+- Đã có TOFU + `--fingerprint`; còn thiếu: xác thực người gửi trong chia sẻ E2E (chữ ký Ed25519 hoặc thêm DH tĩnh-tĩnh).
 - Giới hạn theo IP, chống dò username qua cơ chế khóa; thu hồi JWT (blacklist jti), refresh token.
 - Mã hóa streaming cho file lớn; SQLite thay cho JSON; đổi mật khẩu (bọc lại khóa).
 - Chia sẻ có yêu cầu mật khẩu cho link.
