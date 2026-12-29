@@ -59,7 +59,9 @@ expect_ok   "login bob"                              as bob   'bob-pass-456'   l
 if [[ "$(stat -c %a "$WORK/home_alice/session.json")" == "600" ]]; then ok "session file is mode 0600"; else bad "session file permissions"; fi
 
 TOKEN=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["token"])' "$WORK/home_alice/session.json")
-code=$(curl -s --cacert "$SN_CA_CERT" -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN%?}x" "$URL/api/notes")
+# change the first signature character: the last one has unused base64 bits
+SIG="${TOKEN##*.}"; C=A; [[ "${SIG:0:1}" == A ]] && C=B
+code=$(curl -s --cacert "$SN_CA_CERT" -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN%.*}.$C${SIG:1}" "$URL/api/notes")
 [[ "$code" == "401" ]] && ok "tampered JWT rejected (401)" || bad "tampered JWT got $code"
 
 echo "== Login lockout (5 failed attempts) =="
@@ -86,7 +88,8 @@ expect_fail "bob cannot download alice's note"       as bob   'bob-pass-456'   d
 
 # tamper with the ciphertext on disk -> GCM must refuse it
 cp "$WORK/server_data/blobs/notes/$NOTE.bin" "$WORK/orig.bin"
-printf '\xff' | dd of="$WORK/server_data/blobs/notes/$NOTE.bin" bs=1 seek=20 conv=notrunc 2>/dev/null
+# flip one byte (XOR, so the value always changes)
+python3 -c 'import sys; f=open(sys.argv[1],"r+b"); f.seek(20); b=f.read(1); f.seek(20); f.write(bytes([b[0]^1]))' "$WORK/server_data/blobs/notes/$NOTE.bin"
 expect_fail "tampered ciphertext detected"           as alice 'alice-pass-123' download "$NOTE" tampered.txt
 cp "$WORK/orig.bin" "$WORK/server_data/blobs/notes/$NOTE.bin"
 

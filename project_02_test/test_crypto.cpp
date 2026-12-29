@@ -31,6 +31,13 @@ static void test(const char* name, const std::function<void()>& body) {
     std::printf("[%s] %s\n", g_failed == before ? " OK " : "FAIL", name);
 }
 
+static Bytes from_hex(const std::string& h) {
+    Bytes out;
+    for (size_t i = 0; i + 1 < h.size(); i += 2)
+        out.push_back(static_cast<uint8_t>(std::stoul(h.substr(i, 2), nullptr, 16)));
+    return out;
+}
+
 int main() {
     // ------------------------------------------------------------ encodings
     test("base64 / base64url round-trip (all lengths 0..64)", [] {
@@ -151,6 +158,28 @@ int main() {
         Bytes k2 = protocol::derive_share_key(crypto::x25519_shared_secret(eph2.priv, bob.pub), eph2.pub,
                                               bob.pub, note_id);
         CHECK(k2 != k_send);
+    });
+
+    // ------------------------------------------- known-answer tests for E2E
+    test("X25519: RFC 7748 section 6.1 vector", [] {
+        auto a = from_hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        auto b = from_hex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        auto A = from_hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+        auto B = from_hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        auto k = from_hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+        CHECK(crypto::x25519_public(a) == A);
+        CHECK(crypto::x25519_public(b) == B);
+        CHECK(crypto::x25519_shared_secret(a, B) == k);
+        CHECK(crypto::x25519_shared_secret(b, A) == k);
+    });
+
+    test("HKDF-SHA256: RFC 5869 test case 1", [] {
+        auto info = from_hex("f0f1f2f3f4f5f6f7f8f9");
+        auto okm = crypto::hkdf_sha256(
+            Bytes(22, 0x0b), from_hex("000102030405060708090a0b0c"),
+            std::string(info.begin(), info.end()), 42);
+        CHECK(okm == from_hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
+                              "34007208d5b887185865"));
     });
 
     // --------------------------------------------------------------- JWT
