@@ -2,7 +2,7 @@
 #                            make test       (unit tests + integration test)
 CXX      ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra
-CPPFLAGS += -Isrc -isystem third_party -DCPPHTTPLIB_OPENSSL_SUPPORT
+CPPFLAGS += -Isrc -isystem third_party -DCPPHTTPLIB_OPENSSL_SUPPORT -DCPPHTTPLIB_TCP_NODELAY=true
 LDLIBS   += -lssl -lcrypto -lpthread
 
 BUILD := build
@@ -19,7 +19,7 @@ SERVER_OBJ := $(call obj,$(SERVER_SRC))
 CLIENT_OBJ := $(call obj,$(CLIENT_SRC))
 ALL_OBJ    := $(COMMON_OBJ) $(SERVER_OBJ) $(CLIENT_OBJ)
 
-.PHONY: all test unit integration clean certs
+.PHONY: all test unit integration e2e clean certs
 all: $(BUILD)/sn_server $(BUILD)/sn_client
 
 $(BUILD)/sn_server: $(SERVER_OBJ) $(COMMON_OBJ)
@@ -41,7 +41,10 @@ unit: $(BUILD)/test_crypto
 integration: all
 	bash $(TESTDIR)/integration_test.sh $(abspath $(BUILD))
 
-test: unit integration
+e2e: all
+	bash $(TESTDIR)/e2e_test.sh $(abspath $(BUILD))
+
+test: unit integration e2e
 
 clean:
 	rm -rf $(BUILD)

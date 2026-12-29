@@ -290,6 +290,16 @@ X25519KeyPair x25519_generate() {
     return kp;
 }
 
+Bytes x25519_public(const Bytes& priv) {
+    if (priv.size() != kKeySize) throw CryptoError("x25519: keys must be 32 bytes");
+    Pkey self(EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, nullptr, priv.data(), priv.size()));
+    Bytes pub(kKeySize);
+    size_t len = pub.size();
+    if (!self || EVP_PKEY_get_raw_public_key(self.get(), pub.data(), &len) != 1 || len != kKeySize)
+        fail("X25519 public key");
+    return pub;
+}
+
 Bytes x25519_shared_secret(const Bytes& priv, const Bytes& peer_pub) {
     if (priv.size() != kKeySize || peer_pub.size() != kKeySize)
         throw CryptoError("x25519: keys must be 32 bytes");
